@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Configuration provider chain for Zan: memory, environment-variable, dotenv and JSON-file sources over one canonical key space (':' and '__' as equivalent separators, PascalCase segments), with typed reads and reload callbacks"
 author = "Zan Team"
 license = "MIT"
+capabilities = ["File", "Native"]
 
 [dependencies]
-Zan.Json = "^1.0.0"
+Zan.Json = { version = "^1.0.0", source = "github:joyspinch/zan-json#main" }
