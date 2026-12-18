@@ -1,0 +1,27 @@
+{
+  "config_providers": {
+    "arc": true,
+    "out": "tests/conformance/config_providers.out",
+    "src": "tests/conformance/config_providers.zan"
+  },
+  "config_section_bind": {
+    "arc": true,
+    "out": "tests/conformance/config_section_bind.out",
+    "src": "tests/conformance/config_section_bind.zan"
+  },
+  "configuration_cascading": {
+    "arc": true,
+    "out": "tests/conformance/configuration_cascading.out",
+    "src": "tests/conformance/configuration_cascading.zan"
+  },
+  "di_configuration_roundtrip": {
+    "arc": true,
+    "out": "tests/conformance/di_configuration_roundtrip.out",
+    "src": "tests/conformance/di_configuration_roundtrip.zan"
+  },
+  "opt_wave34_core": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave34_core.out",
+    "src": "tests/conformance/opt_wave34_core.zan"
+  }
+}
