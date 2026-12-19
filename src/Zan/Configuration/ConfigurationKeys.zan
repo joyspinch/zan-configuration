@@ -126,7 +126,7 @@ public class ConfigurationKeys {
             }
         }
         if (di == 0) { return ""; }
-        return NativeMemory.GetString((nint)buf, 0, di);
+        return Buffer.GetString(buf, 0, di);
     }
 
     // 单趟直接写入调用方复用 scratch 缓冲区（消除每键一次 byte[] 堆分配与二次扫描）。
@@ -179,7 +179,7 @@ public class ConfigurationKeys {
             }
         }
         if (di == 0) { return ""; }
-        return NativeMemory.GetString((nint)scratch, 0, di);
+        return Buffer.GetString(scratch, 0, di);
     }
 
     // 规范化配置键切片 [start, end)（默认分隔符走零 Substring 单趟快路径）。
@@ -264,7 +264,7 @@ public class ConfigurationKeys {
             int ci = sb[i];
             dst[i] = (byte)((ci >= 65 && ci <= 90) ? ci + 32 : ci);
         }
-        return NativeMemory.GetString((nint)buf, 0, n);
+        return Buffer.GetString(buf, 0, n);
     }
 
     // 前缀规范化：去掉结尾的下划线，"APP_" / "APP__" / "APP" 等价于 "APP"。
@@ -325,7 +325,7 @@ public class ConfigurationKeys {
             byte[] buf = new byte[totalLen];
             int di = 0;
             if (pLen > 0) {
-                NativeMemory.Copy((nint)buf, (nint)prefix + (nint)ps, pLen);
+                Buffer.CopyString(prefix, ps, buf, 0, pLen);
                 buf[pLen] = 95;
                 buf[pLen + 1] = 95;
                 di = pLen + 2;
@@ -366,7 +366,7 @@ public class ConfigurationKeys {
                     i = i + 1;
                 }
             }
-            return NativeMemory.GetString((nint)buf, 0, totalLen);
+            return Buffer.GetString(buf, 0, totalLen);
         }
         string secSep = SafeSectionSep();
         string envSep = SafeEnvSep();

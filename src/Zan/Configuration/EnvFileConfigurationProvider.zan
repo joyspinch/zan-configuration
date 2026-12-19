@@ -92,7 +92,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
         Span<byte> scratchSpan = new Span<byte>((nint)scratch, 512);
         int pos = 0;
         while (pos < n) {
-            int nl = NativeMemory.Find(tp, pos, 10, n - pos);
+            int nl = Buffer.IndexOf(text, pos, n - pos, (byte)10);
             int end = nl >= 0 ? nl : n;
             this.ParseLineSliceInto(next, text, tp, tb, pos, end, scratch, scratchSpan);
             if (nl < 0) { break; }
@@ -127,7 +127,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
             s = s + 7;
             while (s < e && EnvFileConfigurationProvider.IsTrimWs(tb[s])) { s = s + 1; }
         }
-        int eq = s < e ? NativeMemory.Find(tp, s, 61, e - s) : -1;
+        int eq = s < e ? Buffer.IndexOf(text, s, e - s, (byte)61) : -1;
         if (eq < 0) { return; }
         int ks = s;
         int ke = eq;
@@ -180,7 +180,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
             }
         }
         if (first == 39) {
-            int close = NativeMemory.Find(rp, start + 1, 39, end - (start + 1));
+            int close = Buffer.IndexOf(raw, start + 1, end - (start + 1), (byte)39);
             if (close >= 0 && EnvFileConfigurationProvider.IsTrailingCommentOrWs(rb, close + 1, end)) {
                 return raw.Substring(start + 1, close - (start + 1));
             }
@@ -199,7 +199,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
         int scan = start + 1;
         int hash = -1;
         while (scan < end) {
-            int hit = NativeMemory.Find(rp, scan, 35, end - scan);
+            int hit = Buffer.IndexOf(raw, scan, end - scan, (byte)35);
             if (hit < 0) { break; }
             int prev = rb[hit - 1];
             if (prev == 32 || prev == 9) { hash = hit; break; }
@@ -225,7 +225,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
     private static string UnescapeSlice(string text, nint tp, Span<byte> tb, int start, int end, byte[] scratch, Span<byte> scratchSpan) {
         int len = end - start;
         if (len <= 0) { return ""; }
-        int firstBs = NativeMemory.Find(tp, start, 92, len);
+        int firstBs = Buffer.IndexOf(text, start, len, (byte)92);
         if (firstBs < 0) {
             return (start == 0 && end == text.Length) ? text : text.Substring(start, len);
         }
@@ -246,24 +246,24 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
             if (mapped != 0) {
                 int run = hit - cur;
                 if (run > 0) {
-                    NativeMemory.Copy(bp + (nint)dst, tp + (nint)cur, run);
+                    Buffer.CopyString(text, cur, buf, dst, run);
                     dst = dst + run;
                 }
                 dstSpan[dst] = (byte)mapped;
                 dst = dst + 1;
                 cur = hit + 2;
-                hit = cur < end ? NativeMemory.Find(tp, cur, 92, end - cur) : -1;
+                hit = cur < end ? Buffer.IndexOf(text, cur, end - cur, (byte)92) : -1;
             } else {
                 int nextSearch = hit + 1;
-                hit = nextSearch < end ? NativeMemory.Find(tp, nextSearch, 92, end - nextSearch) : -1;
+                hit = nextSearch < end ? Buffer.IndexOf(text, nextSearch, end - nextSearch, (byte)92) : -1;
             }
         }
         int rem = end - cur;
         if (rem > 0) {
-            NativeMemory.Copy(bp + (nint)dst, tp + (nint)cur, rem);
+            Buffer.CopyString(text, cur, buf, dst, rem);
             dst = dst + rem;
         }
-        return NativeMemory.GetString(bp, 0, dst);
+        return Buffer.GetString(buf, 0, dst);
     }
 
     // 双引号里的转义展开：\n \t \r \\ \"，其余反斜杠原样保留。
