@@ -1,9 +1,10 @@
 using System;
+using System.Collections.Generic;
 using Zan.Json;
 
 namespace Zan.Configuration;
 
-// 按配置源合并后的强类型绑定门面，错误只包含键路径和类型，不回显配置值。
+// 按配置源合并后的强类型绑定门面，支持标量、嵌套对象、List<T> 与 Dictionary<string, T>；错误只包含键路径和类型，不回显配置值。
 public class Config {
     public static T Load<T>(string path, string section = "") {
         using (ConfigurationRoot root = new ConfigurationRoot().AddJsonFile(path)) {
@@ -23,6 +24,14 @@ public class Config {
         return result;
     }
 
+    private static bool IsListKind(string kind) {
+        return kind != null && kind.StartsWith("List<");
+    }
+
+    private static bool IsDictKind(string kind) {
+        return kind != null && (kind.StartsWith("Dictionary<string,") || kind.StartsWith("Dict<string,"));
+    }
+
     private static object Bind(ConfigurationSection section, TypeInfo type, int depth) {
         if (depth > 32 || type.Kind != "class" || type.FieldCount == 0) {
             throw new ArgumentException("Expected configuration object at " + section.GetPath());
@@ -37,7 +46,15 @@ public class Config {
             ConfigurationSection child = section.GetSection(key);
             if (value == null && child.GetKeys().Count > 0) {
                 TypeInfo nested = type.GetFieldTypeInfo(i);
-                if (nested.Kind != "class" || kind.StartsWith("List<") || kind.StartsWith("Dictionary<")) {
+                if (Config.IsListKind(kind)) {
+                    result.SetFieldObjectAt(i, Config.BindList(child, nested, depth + 1));
+                    continue;
+                }
+                if (Config.IsDictKind(kind)) {
+                    result.SetFieldObjectAt(i, Config.BindDict(child, nested, depth + 1));
+                    continue;
+                }
+                if (nested.Kind != "class") {
                     throw new ArgumentException("Unexpected configuration section " + child.GetPath());
                 }
                 result.SetFieldObjectAt(i, Config.Bind(child, nested, depth + 1));
@@ -53,6 +70,79 @@ public class Config {
             }
         }
         return result;
+    }
+
+    private static object BindList(ConfigurationSection section, TypeInfo listTi, int depth) {
+        if (depth > 32) { throw new ArgumentException("Configuration depth exceeded at " + section.GetPath()); }
+        object list = listTi.CreateInstance();
+        TypeInfo elemTi = listTi.TypeArgCount > 0 ? listTi.GetTypeArg(0) : listTi;
+        string elemName = elemTi.Name;
+        for (int idx = 0; idx < 65536; idx = idx + 1) {
+            string k = Convert.ToString(idx);
+            string v = section.Get(k);
+            ConfigurationSection itemSec = section.GetSection(k);
+            if (v == null && itemSec.GetKeys().Count == 0) { break; }
+            if (!Config.AppendListElement(list, elemTi, elemName, v, itemSec, depth)) {
+                throw new ArgumentException("Expected " + elemName + " at " + itemSec.GetPath());
+            }
+        }
+        return list;
+    }
+
+    private static bool AppendListElement(object list, TypeInfo elemTi, string elemName, string v, ConfigurationSection itemSec, int depth) {
+        if (elemName == "string") { return v != null && list.Invoke("Add", v); }
+        if (elemName == "int") {
+            int n = 0;
+            return v != null && ConfigurationRoot.TryParseInt(v, out n) && list.Invoke("Add", n);
+        }
+        if (elemName == "long") {
+            long n = 0L;
+            return v != null && ConfigurationRoot.TryParseLong(v, out n) && list.Invoke("Add", n);
+        }
+        if (elemName == "bool") {
+            bool b = false;
+            return v != null && ConfigurationRoot.TryParseBool(v, out b) && list.Invoke("Add", b);
+        }
+        if (elemName == "double") {
+            double d = 0.0;
+            return v != null && double.TryParse(v.Trim(), out d) && list.Invoke("Add", d);
+        }
+        if (v == null && elemTi.Kind == "class" && elemTi.FieldCount > 0) {
+            return list.Invoke("Add", Config.Bind(itemSec, elemTi, depth + 1));
+        }
+        return false;
+    }
+
+    private static object BindDict(ConfigurationSection section, TypeInfo dictTi, int depth) {
+        if (depth > 32) { throw new ArgumentException("Configuration depth exceeded at " + section.GetPath()); }
+        TypeInfo valTi = dictTi.TypeArgCount > 1 ? dictTi.GetTypeArg(1) : dictTi;
+        string valName = valTi.Name;
+        List<string> relKeys = section.GetKeys();
+        if (valName == "string") {
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            for (int i = 0; i < relKeys.Count; i = i + 1) {
+                string k = relKeys[i];
+                if (k == null || k.Length == 0 || k.IndexOf(":") >= 0) { continue; }
+                string v = section.Get(k);
+                if (v != null) { d[k] = v; }
+            }
+            return (object)d;
+        }
+        if (valName == "int") {
+            Dictionary<string, int> d = new Dictionary<string, int>();
+            for (int i = 0; i < relKeys.Count; i = i + 1) {
+                string k = relKeys[i];
+                if (k == null || k.Length == 0 || k.IndexOf(":") >= 0) { continue; }
+                string v = section.Get(k);
+                int n = 0;
+                if (v == null || !ConfigurationRoot.TryParseInt(v, out n)) {
+                    throw new ArgumentException("Expected int at " + section.GetSection(k).GetPath());
+                }
+                d[k] = n;
+            }
+            return (object)d;
+        }
+        throw new ArgumentException("Unsupported dictionary configuration type at " + section.GetPath());
     }
 
     private static bool SetValue(object result, int index, string kind, string value) {

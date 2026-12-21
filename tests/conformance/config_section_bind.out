@@ -6,3 +6,5 @@ Invalid configuration section App
 Expected int at App:Api:Port
 Missing configuration key Other:Host
 remote
+2:edge,core
+120

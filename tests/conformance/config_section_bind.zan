@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Zan.Configuration;
 
@@ -10,6 +11,8 @@ class Settings {
     public Endpoint Api;
     public bool Enabled;
     [JsonDefault(8)] public int Workers;
+    public List<string> Tags;
+    public Dictionary<string, int> Limits;
 }
 class Program {
     static void Main() {
@@ -32,8 +35,13 @@ class Program {
         catch (ArgumentException ex) { Console.WriteLine(ex.Message); }
         string path = Path.Combine(Path.GetTempPath(), Guid.New() + ".json");
         try {
-            File.WriteAllText(path, "{\"App\":{\"Api\":{\"Host\":\"remote\",\"Port\":9000}}}");
-            Console.WriteLine(Config.Load<Settings>(path, "App").Api.Host);
+            File.WriteAllText(path, "{\"App\":{\"Api\":{\"Host\":\"remote\",\"Port\":9000},\"Tags\":[\"edge\",\"core\"],\"Limits\":{\"Rps\":120,\"Burst\":30}}}");
+            Settings loaded = Config.Load<Settings>(path, "App");
+            Console.WriteLine(loaded.Api.Host);
+            Console.WriteLine(loaded.Tags.Count + ":" + loaded.Tags[0] + "," + loaded.Tags[1]);
+            int rps = 0;
+            loaded.Limits.TryGetValue("Rps", out rps);
+            Console.WriteLine(rps);
         } finally { File.Delete(path); }
     }
 }
