@@ -35,14 +35,14 @@ class Program {
     }
 
     static void TestConfiguration() {
-        ConfigurationBuilder builder = new ConfigurationBuilder();
+        ConfigurationRoot builder = new ConfigurationRoot();
         builder.AddInMemoryValue("AppName", "ZanApp");
         builder.AddInMemoryValue("Database:Port", "5432");
         builder.AddInMemoryValue("Database:Enabled", "true");
         builder.AddInMemoryValue("Database:TimeoutMs", "30000");
         builder.AddInMemoryValue("Server:Host", "${ZAN_NONEXISTENT_HOST:-127.0.0.1}");
 
-        using (IConfiguration config = builder.Build()) {
+        using (ConfigurationRoot config = builder) {
             string appName = config.GetString("AppName", "");
             if (appName != "ZanApp") {
                 Console.WriteLine("FAIL: config GetString AppName");
@@ -68,7 +68,7 @@ class Program {
                 Console.WriteLine("FAIL: config placeholder fallback");
             }
 
-            IConfigurationSection dbSec = config.GetSection("Database");
+            ConfigurationSection dbSec = config.GetSection("Database");
             if (dbSec == null) {
                 Console.WriteLine("FAIL: GetSection Database");
             } else {

@@ -1,43 +1,71 @@
 using System;
-using System.Text;
-using System.Threading;
+using System.Collections.Generic;
 
 namespace Zan.Configuration;
 
-// 抽象基础配置提供程序，维护内存键值字典。
-public class ConfigurationProvider : IConfigurationProvider {
+// 配置数据源基座（内存键值表 + 可选环境变量前缀按需直查，消除多余接口与空壳子类）。
+public class ConfigurationProvider {
     protected Dictionary<string, string> data;
+    private bool useEnv;
+    public string prefix;
 
     public ConfigurationProvider() {
         this.data = new Dictionary<string, string>();
+        this.useEnv = false;
+        this.prefix = "";
     }
 
-    // 取值：键先规范化，于是 "database:port"、"DATABASE__PORT" 与
-    // "Database:Port" 命中同一条配置（各 provider 共用一套键空间）。
+    public static ConfigurationProvider OfMemory(Dictionary<string, string> initialData) {
+        ConfigurationProvider p = new ConfigurationProvider();
+        if (initialData != null) {
+            foreach (string k in initialData) {
+                string v = null;
+                if (initialData.TryGetValue(k, out v)) {
+                    p.Set(k, v);
+                }
+            }
+        }
+        return p;
+    }
+
+    public static ConfigurationProvider OfEnvironment(string prefix) {
+        ConfigurationProvider p = new ConfigurationProvider();
+        p.useEnv = true;
+        p.prefix = prefix != null ? prefix : "";
+        return p;
+    }
+
     public virtual bool TryGet(string key, out string value) {
-        Dictionary<string, string> d = this.data;
-        string canonical = ConfigurationKeys.Canonical(key);
         value = null;
-        if (d != null && canonical.Length > 0 && d.TryGetValue(canonical, out value)) {
+        if (key == null) { return false; }
+        string canonical = ConfigurationKeys.Canonical(key);
+        if (canonical.Length == 0) { return false; }
+        if (this.data != null && this.data.TryGetValue(canonical, out value)) {
             return true;
+        }
+        if (this.useEnv) {
+            string envName = ConfigurationKeys.ToEnvironmentName(canonical, this.prefix);
+            string envVal = Environment.GetEnvironmentVariable(envName);
+            if (envVal != null && envVal.Length > 0) {
+                value = envVal;
+                return true;
+            }
+            value = null;
         }
         return false;
     }
 
-    // 存值：键规范化后存放，与 TryGet 对齐。
     public virtual void Set(string key, string value) {
-        Dictionary<string, string> d = this.data;
         string canonical = ConfigurationKeys.Canonical(key);
-        if (d == null || canonical.Length == 0) { return; }
-        d[canonical] = value;
+        if (this.data == null || canonical.Length == 0) { return; }
+        this.data[canonical] = value;
     }
 
     public virtual void Load() {
     }
 
     public virtual List<string> GetKeys() {
-        Dictionary<string, string> d = this.data;
-        if (d == null) { return new List<string>(); }
-        return d.Keys;
+        if (this.data == null) { return new List<string>(); }
+        return this.data.Keys;
     }
 }

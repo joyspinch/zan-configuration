@@ -1,38 +1,128 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
-using System.Threading;
 
 namespace Zan.Configuration;
 
-// 应用程序配置根管理器，负责级联聚合多个配置源并支持热重载。
-public class ConfigurationRoot : IConfiguration, IDisposable {
-    public List<IConfigurationProvider> providers;
+// 应用程序配置根门面：直接链式挂载内存/环境/JSON/dotenv 配置源，无需额外 Builder 或单实现接口套娃。
+public class ConfigurationRoot : IDisposable {
+    public List<ConfigurationProvider> providers;
     public List<Action> reloadCallbacks;
     private object gate;
     private bool disposed;
     public string lastReloadError;
 
-    public ConfigurationRoot(List<IConfigurationProvider> providers) {
-        this.providers = new List<IConfigurationProvider>();
-        if (providers != null) {
-            for (int i = 0; i < providers.Count; i = i + 1) {
-                if (providers[i] != null) {
-                    this.providers.Add(providers[i]);
-                }
-            }
-        }
+    public ConfigurationRoot() {
+        this.providers = new List<ConfigurationProvider>();
         this.reloadCallbacks = new List<Action>();
         this.gate = new object();
         this.disposed = false;
         this.lastReloadError = "";
     }
 
-    // 占位符 ${VAR:-default} 解析（StringView 零中间切片分配）
-    public static string ResolvePlaceholders(string val) {
-        if (val == null || val.IndexOf("${") < 0) {
-            return val;
+    public ConfigurationRoot(List<ConfigurationProvider> initialProviders) : this() {
+        if (initialProviders != null) {
+            for (int i = 0; i < initialProviders.Count; i = i + 1) {
+                if (initialProviders[i] != null) {
+                    this.providers.Add(initialProviders[i]);
+                }
+            }
         }
+    }
+
+    public ConfigurationRoot AddProvider(ConfigurationProvider provider) {
+        if (provider != null) {
+            provider.Load();
+            lock (this.gate) {
+                if (!this.disposed) {
+                    this.providers.Add(provider);
+                }
+            }
+        }
+        return this;
+    }
+
+    public ConfigurationRoot AddInMemory(Dictionary<string, string> initialData) {
+        return this.AddProvider(ConfigurationProvider.OfMemory(initialData));
+    }
+
+    public ConfigurationRoot AddInMemoryValue(string key, string value) {
+        ConfigurationProvider mem = new ConfigurationProvider();
+        mem.Set(key, value);
+        return this.AddProvider(mem);
+    }
+
+    public ConfigurationRoot AddEnvironmentVariables(string prefix = "") {
+        return this.AddProvider(ConfigurationProvider.OfEnvironment(prefix));
+    }
+
+    public ConfigurationRoot AddJsonFile(string path, bool optional = false, string rootSection = "") {
+        return this.AddProvider(new JsonFileConfigurationProvider(path, optional, rootSection));
+    }
+
+    public ConfigurationRoot AddEnvFile(string path, bool optional = false) {
+        return this.AddProvider(new EnvFileConfigurationProvider(path, optional));
+    }
+
+    private static string TrimFast(string text) {
+        int n = text.Length;
+        if (n == 0) { return text; }
+        if ((text[0] & 255) > 32 && (text[n - 1] & 255) > 32) { return text; }
+        return text.Trim();
+    }
+
+    private static bool EqualsRangeAsciiIgnoreCase(string s, int start, int len, string lowerLit) {
+        if (len != lowerLit.Length) { return false; }
+        for (int i = 0; i < len; i = i + 1) {
+            int c = s[start + i] & 255;
+            if (c >= 65 && c <= 90) { c = c + 32; }
+            if (c != (lowerLit[i] & 255)) { return false; }
+        }
+        return true;
+    }
+
+    public static bool TryParseInt(string text, out int value) {
+        if (text == null) { value = 0; return false; }
+        return int.TryParse(ConfigurationRoot.TrimFast(text), out value);
+    }
+
+    public static bool TryParseLong(string text, out long value) {
+        if (text == null) { value = 0L; return false; }
+        return long.TryParse(ConfigurationRoot.TrimFast(text), out value);
+    }
+
+    public static bool TryParseBool(string text, out bool value) {
+        value = false;
+        if (text == null) { return false; }
+        int start = 0;
+        int end = text.Length;
+        while (start < end && (text[start] & 255) <= 32) { start = start + 1; }
+        while (end > start && (text[end - 1] & 255) <= 32) { end = end - 1; }
+        int len = end - start;
+        if (len == 0) { return false; }
+        if (len == 1) {
+            int c = text[start] & 255;
+            if (c == 49) { value = true; return true; }
+            if (c == 48) { value = false; return true; }
+            return false;
+        }
+        if (ConfigurationRoot.EqualsRangeAsciiIgnoreCase(text, start, len, "true")
+            || ConfigurationRoot.EqualsRangeAsciiIgnoreCase(text, start, len, "yes")
+            || ConfigurationRoot.EqualsRangeAsciiIgnoreCase(text, start, len, "on")) {
+            value = true;
+            return true;
+        }
+        if (ConfigurationRoot.EqualsRangeAsciiIgnoreCase(text, start, len, "false")
+            || ConfigurationRoot.EqualsRangeAsciiIgnoreCase(text, start, len, "no")
+            || ConfigurationRoot.EqualsRangeAsciiIgnoreCase(text, start, len, "off")) {
+            value = false;
+            return true;
+        }
+        return false;
+    }
+
+    public static string ResolvePlaceholders(string val) {
+        if (val == null || val.IndexOf("${") < 0) { return val; }
         StringBuilder sb = new StringBuilder(val.Length);
         nint vp = (nint)val;
         int i = 0;
@@ -74,11 +164,10 @@ public class ConfigurationRoot : IConfiguration, IDisposable {
         bool hasFound = false;
         lock (this.gate) {
             if (this.disposed) { return null; }
-            // 倒序遍历配置提供程序：后添加的源优先级更高
             for (int i = this.providers.Count - 1; i >= 0; i = i - 1) {
-                IConfigurationProvider p = this.providers[i];
+                ConfigurationProvider p = this.providers[i];
                 if (p == null) { continue; }
-                string v;
+                string v = null;
                 if (p.TryGet(key, out v)) {
                     found = v;
                     hasFound = true;
@@ -86,10 +175,7 @@ public class ConfigurationRoot : IConfiguration, IDisposable {
                 }
             }
         }
-        if (hasFound) {
-            return ConfigurationRoot.ResolvePlaceholders(found);
-        }
-        return null;
+        return hasFound ? ConfigurationRoot.ResolvePlaceholders(found) : null;
     }
 
     public string GetString(string key, string defaultValue) {
@@ -97,51 +183,42 @@ public class ConfigurationRoot : IConfiguration, IDisposable {
         return v != null ? v : defaultValue;
     }
 
-    // 取 32 位整型配置值。文本不是合法整数时返回默认值——注意不能直接用
-    // Convert.ToInt32：它对 "abc" 静默返回 0（不抛异常），于是配置里的
-    // 笔误会被读成 0 而不是调用方给的默认值。
     public int GetInt(string key, int defaultValue) {
         string v = this.Get(key);
         if (v == null) { return defaultValue; }
         int parsed = 0;
-        if (!ConfigurationValues.TryParseInt(v, out parsed)) { return defaultValue; }
-        return parsed;
+        return ConfigurationRoot.TryParseInt(v, out parsed) ? parsed : defaultValue;
     }
 
-    // 取 64 位长整型配置值，非法文本返回默认值。
     public long GetLong(string key, long defaultValue) {
         string v = this.Get(key);
         if (v == null) { return defaultValue; }
         long parsed = 0L;
-        if (!ConfigurationValues.TryParseLong(v, out parsed)) { return defaultValue; }
-        return parsed;
+        return ConfigurationRoot.TryParseLong(v, out parsed) ? parsed : defaultValue;
     }
 
-    // 取布尔型配置值（支持 true/false/1/0/yes/no/on/off），非法文本返回默认值。
     public bool GetBool(string key, bool defaultValue) {
         string v = this.Get(key);
         if (v == null) { return defaultValue; }
         bool parsed = false;
-        if (!ConfigurationValues.TryParseBool(v, out parsed)) { return defaultValue; }
-        return parsed;
+        return ConfigurationRoot.TryParseBool(v, out parsed) ? parsed : defaultValue;
     }
 
-    // 写入配置：写进所有 provider。后添加的 provider 读取时优先级更高，
-    // 所以全部写入后，任何一个 provider 都能读到新值。
     public void Set(string key, string value) {
         if (key == null) { return; }
         lock (this.gate) {
             if (this.disposed) { return; }
+            if (this.providers.Count == 0) {
+                this.providers.Add(new ConfigurationProvider());
+            }
             for (int i = 0; i < this.providers.Count; i = i + 1) {
-                IConfigurationProvider p = this.providers[i];
-                if (p != null) {
-                    p.Set(key, value);
-                }
+                ConfigurationProvider p = this.providers[i];
+                if (p != null) { p.Set(key, value); }
             }
         }
     }
 
-    public IConfigurationSection GetSection(string key) {
+    public ConfigurationSection GetSection(string key) {
         return new ConfigurationSection(this, key);
     }
 
@@ -151,16 +228,13 @@ public class ConfigurationRoot : IConfiguration, IDisposable {
         lock (this.gate) {
             if (this.disposed) { return result; }
             for (int i = 0; i < this.providers.Count; i = i + 1) {
-                IConfigurationProvider p = this.providers[i];
+                ConfigurationProvider p = this.providers[i];
                 if (p == null) { continue; }
                 List<string> pKeys = p.GetKeys();
                 if (pKeys == null) { continue; }
                 for (int j = 0; j < pKeys.Count; j = j + 1) {
                     string k = pKeys[j];
-                    if (k != null && !seen.Contains(k)) {
-                        seen.Add(k);
-                        result.Add(k);
-                    }
+                    if (k != null && seen.Add(k)) { result.Add(k); }
                 }
             }
         }
@@ -168,32 +242,24 @@ public class ConfigurationRoot : IConfiguration, IDisposable {
     }
 
     public void Reload() {
-        List<IConfigurationProvider> provSnapshot = new List<IConfigurationProvider>();
+        List<ConfigurationProvider> provSnapshot = new List<ConfigurationProvider>();
         List<Action> snapshot = new List<Action>();
         lock (this.gate) {
             if (this.disposed) { return; }
             for (int i = 0; i < this.providers.Count; i = i + 1) {
-                if (this.providers[i] != null) {
-                    provSnapshot.Add(this.providers[i]);
-                }
+                if (this.providers[i] != null) { provSnapshot.Add(this.providers[i]); }
             }
             for (int i = 0; i < this.reloadCallbacks.Count; i = i + 1) {
-                if (this.reloadCallbacks[i] != null) {
-                    snapshot.Add(this.reloadCallbacks[i]);
-                }
+                if (this.reloadCallbacks[i] != null) { snapshot.Add(this.reloadCallbacks[i]); }
             }
         }
-
-        // 在锁外执行提供程序加载，避免阻塞读请求或自定义 provider 重入死锁
         for (int i = 0; i < provSnapshot.Count; i = i + 1) {
             provSnapshot[i].Load();
         }
-
         for (int i = 0; i < snapshot.Count; i = i + 1) {
             try {
                 snapshot[i]();
             } catch (Exception ex) {
-                // 异常安全隔离，同时保留最近一条回调错误供诊断。
                 this.lastReloadError = ex != null && ex.Message != null ? ex.Message : "reload callback failed";
             }
         }
@@ -211,13 +277,8 @@ public class ConfigurationRoot : IConfiguration, IDisposable {
         lock (this.gate) {
             if (this.disposed) { return; }
             this.disposed = true;
-            if (this.providers != null) {
-                this.providers.Clear();
-            }
-            if (this.reloadCallbacks != null) {
-                this.reloadCallbacks.Clear();
-            }
+            if (this.providers != null) { this.providers.Clear(); }
+            if (this.reloadCallbacks != null) { this.reloadCallbacks.Clear(); }
         }
     }
-
 }

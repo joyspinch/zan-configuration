@@ -5,7 +5,7 @@ namespace Conf;
 
 class Prog {
     static void Main() {
-        ConfigurationBuilder builder = new ConfigurationBuilder();
+        ConfigurationRoot builder = new ConfigurationRoot();
 
         // 1. 基础默认配置层
         Dictionary<string, string> defaults = new Dictionary<string, string>();
@@ -19,7 +19,7 @@ class Prog {
         // 2. 高优先级覆盖层（模拟环境变量或 CLI 覆盖基础端口）
         builder.AddInMemoryValue("App:Port", "9090");
 
-        IConfiguration config = builder.Build();
+        ConfigurationRoot config = builder;
 
         Console.WriteLine("app-name: " + config.GetString("App:Name", "unknown"));
         Console.WriteLine("app-port: " + Convert.ToString(config.GetInt("App:Port", 0)));
@@ -28,7 +28,7 @@ class Prog {
         Console.WriteLine("metrics: " + Convert.ToString(config.GetBool("Feature:EnableMetrics", false) ? 1 : 0));
 
         // 3. Section 子配置小节分层导航
-        IConfigurationSection dbSection = config.GetSection("Database");
+        ConfigurationSection dbSection = config.GetSection("Database");
         Console.WriteLine("section-key: " + dbSection.GetKey());
         Console.WriteLine("section-path: " + dbSection.GetPath());
         Console.WriteLine("section-db-host: " + dbSection.GetString("Host", ""));

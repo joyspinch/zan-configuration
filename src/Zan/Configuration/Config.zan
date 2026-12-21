@@ -3,27 +3,27 @@ using Zan.Json;
 
 namespace Zan.Configuration;
 
-// 按配置提供程序合并后的值绑定，错误只包含键路径和类型，不回显配置值。
+// 按配置源合并后的强类型绑定门面，错误只包含键路径和类型，不回显配置值。
 public class Config {
     public static T Load<T>(string path, string section = "") {
-        using (IConfiguration root = new ConfigurationBuilder().AddJsonFile(path).Build()) {
+        using (ConfigurationRoot root = new ConfigurationRoot().AddJsonFile(path)) {
             return Config.Get<T>(root.GetSection(section));
         }
     }
 
-    public static T Get<T>(this IConfigurationSection section) {
+    public static T Get<T>(this ConfigurationSection section) {
         if (section == null) { throw new ArgumentNullException("section"); }
         return (T)Config.Bind(section, typeof(T), 0);
     }
 
-    public static T Get<T>(this IConfigurationSection section, Func<T, bool> validate) {
+    public static T Get<T>(this ConfigurationSection section, Func<T, bool> validate) {
         if (validate == null) { throw new ArgumentNullException("validate"); }
         T result = Config.Get<T>(section);
         if (!validate(result)) { throw new ArgumentException("Invalid configuration section " + section.GetPath()); }
         return result;
     }
 
-    private static object Bind(IConfigurationSection section, TypeInfo type, int depth) {
+    private static object Bind(ConfigurationSection section, TypeInfo type, int depth) {
         if (depth > 32 || type.Kind != "class" || type.FieldCount == 0) {
             throw new ArgumentException("Expected configuration object at " + section.GetPath());
         }
@@ -34,7 +34,7 @@ public class Config {
             string key = field.Name.Length == 0 ? type.GetFieldName(i) : field.Name;
             string value = section.Get(key);
             string kind = type.GetFieldType(i);
-            IConfigurationSection child = section.GetSection(key);
+            ConfigurationSection child = section.GetSection(key);
             if (value == null && child.GetKeys().Count > 0) {
                 TypeInfo nested = type.GetFieldTypeInfo(i);
                 if (nested.Kind != "class" || kind.StartsWith("List<") || kind.StartsWith("Dictionary<")) {
@@ -60,15 +60,15 @@ public class Config {
             result.SetFieldStringAt(index, value);
         } else if (kind == "int") {
             int number = 0;
-            if (!ConfigurationValues.TryParseInt(value, out number)) { return false; }
+            if (!ConfigurationRoot.TryParseInt(value, out number)) { return false; }
             result.SetFieldIntAt(index, number);
         } else if (kind == "long") {
             long number = 0L;
-            if (!ConfigurationValues.TryParseLong(value, out number)) { return false; }
+            if (!ConfigurationRoot.TryParseLong(value, out number)) { return false; }
             result.SetFieldLongAt(index, number);
         } else if (kind == "bool") {
             bool flag = false;
-            if (!ConfigurationValues.TryParseBool(value, out flag)) { return false; }
+            if (!ConfigurationRoot.TryParseBool(value, out flag)) { return false; }
             result.SetFieldBoolAt(index, flag);
         } else if (kind == "double") {
             double number = 0.0;

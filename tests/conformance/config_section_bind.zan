@@ -13,10 +13,10 @@ class Settings {
 }
 class Program {
     static void Main() {
-        using var config = new ConfigurationBuilder()
+        using var config = new ConfigurationRoot()
             .AddInMemoryValue("App:Api:Port", "8080")
             .AddInMemoryValue("App:Api:Host", "localhost")
-            .AddInMemoryValue("App:Enabled", "yes").Build();
+            .AddInMemoryValue("App:Enabled", "yes");
         var section = config.GetSection("App");
         var s = section.Get<Settings>();
         Console.WriteLine(s.Api.Host);
