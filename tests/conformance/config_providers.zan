@@ -143,10 +143,9 @@ class Program {
             Ok(optionalCfg.Get("Anything") == null, "optional 文件缺失时不报错");
 
             ConfigurationRoot required = new ConfigurationRoot();
-            required.AddJsonFile(missing);
             bool threw = false;
             try {
-                required;
+                required.AddJsonFile(missing);
             } catch (Exception e) {
                 threw = true;
             }

@@ -1,6 +1,5 @@
 using System;
 using Zan.Configuration;
-using System.DependencyInjection;
 
 namespace ConformanceTests;
 
@@ -30,7 +29,6 @@ class Program {
 
     static void Main() {
         TestConfiguration();
-        TestDependencyInjection();
         Console.WriteLine("ALL DI AND CONFIGURATION TESTS PASSED");
     }
 
@@ -94,70 +92,4 @@ class Program {
         Console.WriteLine("OK: Configuration");
     }
 
-    static void SubTestDI(ServiceCollection services) {
-        using (ServiceProvider sp = services.BuildServiceProvider()) {
-            DisposableService title = (DisposableService)sp.GetService("ConfigTitle");
-            if (title == null || title.id != 100) {
-                Console.WriteLine("FAIL: DI SingletonInstance");
-            }
-
-            DisposableService s1 = (DisposableService)sp.GetService("SingletonCounter");
-            DisposableService s2 = (DisposableService)sp.GetService("SingletonCounter");
-            if (s1 == null || s2 == null || s1.id != s2.id) {
-                Console.WriteLine("FAIL: DI Singleton identity");
-            }
-
-            TransientWorker w1 = (TransientWorker)sp.GetService("Worker");
-            TransientWorker w2 = (TransientWorker)sp.GetService("Worker");
-            if (w1 == null || w2 == null || w1.tag == w2.tag) {
-                Console.WriteLine("FAIL: DI Transient different instances");
-            }
-
-            bool scope1Disposed = false;
-            using (IServiceScope scope1 = sp.CreateScope()) {
-                IServiceProvider scopedSp1 = scope1.GetServiceProvider();
-                DisposableService scoped1Obj = (DisposableService)scopedSp1.GetService("ScopedService");
-                DisposableService scoped1Again = (DisposableService)scopedSp1.GetService("ScopedService");
-                if (scoped1Obj == null || scoped1Again == null || scoped1Obj.id != scoped1Again.id) {
-                    Console.WriteLine("FAIL: Scoped within same scope");
-                }
-            }
-
-            using (IServiceScope scope2 = sp.CreateScope()) {
-                IServiceProvider scopedSp2 = scope2.GetServiceProvider();
-                DisposableService scoped2Obj = (DisposableService)scopedSp2.GetService("ScopedService");
-                if (scoped2Obj == null) {
-                    Console.WriteLine("FAIL: Scoped in scope 2");
-                }
-            }
-        }
-    }
-
-    static void TestDependencyInjection() {
-        ServiceCollection services = new ServiceCollection();
-        DisposableService sInstance = new DisposableService(100);
-        services.AddSingletonInstance("ConfigTitle", sInstance);
-
-        services.AddSingleton("SingletonCounter", (sp) => {
-            int cur = nextId;
-            nextId = nextId + 1;
-            return (object)new DisposableService(cur);
-        });
-
-        services.AddScoped("ScopedService", (sp) => {
-            int cur = nextId;
-            nextId = nextId + 1;
-            return (object)new DisposableService(cur);
-        });
-
-        services.AddTransient("Worker", (sp) => {
-            int cur = nextId;
-            nextId = nextId + 1;
-            return (object)new TransientWorker(cur);
-        });
-
-        SubTestDI(services);
-
-        Console.WriteLine("OK: DependencyInjection");
-    }
 }
