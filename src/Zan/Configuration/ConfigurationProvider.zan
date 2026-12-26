@@ -35,12 +35,10 @@ public class ConfigurationProvider {
         return p;
     }
 
-    public virtual bool TryGet(string key, out string value) {
+    internal virtual bool TryGetCanonical(string canonical, out string value) {
         value = null;
-        if (key == null) { return false; }
-        string canonical = ConfigurationKeys.Canonical(key);
-        if (canonical.Length == 0) { return false; }
-        if (this.data != null && this.data.TryGetValue(canonical, out value)) {
+        if (canonical == null || canonical.Length == 0) { return false; }
+        if (this.data != null && this.data.Count > 0 && this.data.TryGetValue(canonical, out value)) {
             return true;
         }
         if (this.useEnv) {
@@ -55,10 +53,22 @@ public class ConfigurationProvider {
         return false;
     }
 
+    public virtual bool TryGet(string key, out string value) {
+        value = null;
+        if (key == null) { return false; }
+        string canonical = ConfigurationKeys.Canonical(key);
+        if (canonical.Length == 0) { return false; }
+        return this.TryGetCanonical(canonical, out value);
+    }
+
+    internal virtual void SetCanonical(string canonical, string value) {
+        if (this.data == null || canonical == null || canonical.Length == 0) { return; }
+        this.data[canonical] = value;
+    }
+
     public virtual void Set(string key, string value) {
         string canonical = ConfigurationKeys.Canonical(key);
-        if (this.data == null || canonical.Length == 0) { return; }
-        this.data[canonical] = value;
+        this.SetCanonical(canonical, value);
     }
 
     public virtual void Load() {

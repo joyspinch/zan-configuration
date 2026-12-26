@@ -1,21 +1,31 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 
 namespace Zan.Configuration;
 
 // 应用程序配置根门面：直接链式挂载内存/环境/JSON/dotenv 配置源，无需额外 Builder 或单实现接口套娃。
 public class ConfigurationRoot : IDisposable {
+    private static const long RW_WRITER_ACTIVE = 4611686018427387904L;
+    private static const long RW_READER_MASK = 4611686018427387903L;
+
+    // 128B 缓存行隔离单字读写自旋锁：读多写少场景下允许多核并发共享读，零 OS 句柄、无 Dispose UAF。
+    private long rwState;
+    private long pad0; private long pad1; private long pad2; private long pad3;
+    private long pad4; private long pad5; private long pad6; private long pad7;
+    private long pad8; private long pad9; private long pad10; private long pad11;
+    private long pad12; private long pad13; private long pad14;
+
     public List<ConfigurationProvider> providers;
     public List<Action> reloadCallbacks;
-    private object gate;
     private bool disposed;
     public string lastReloadError;
 
     public ConfigurationRoot() {
+        this.rwState = 0L;
         this.providers = new List<ConfigurationProvider>();
         this.reloadCallbacks = new List<Action>();
-        this.gate = new object();
         this.disposed = false;
         this.lastReloadError = "";
     }
@@ -30,13 +40,86 @@ public class ConfigurationRoot : IDisposable {
         }
     }
 
+    [AlwaysInline]
+    private void EnterRead() {
+        if ((Atomic.Load(ref this.rwState, MemoryOrder.Relaxed) & ConfigurationRoot.RW_WRITER_ACTIVE) == 0L) {
+            long prev = Atomic.FetchAdd(ref this.rwState, 1L, MemoryOrder.Acquire);
+            if ((prev & ConfigurationRoot.RW_WRITER_ACTIVE) == 0L) {
+                return;
+            }
+            long _back = Atomic.FetchAdd(ref this.rwState, 0L - 1L, MemoryOrder.Relaxed);
+        }
+        this.EnterReadContended();
+    }
+
+    [NoInline]
+    private void EnterReadContended() {
+        int spins = 0;
+        while (true) {
+            while ((Atomic.Load(ref this.rwState, MemoryOrder.Relaxed) & ConfigurationRoot.RW_WRITER_ACTIVE) != 0L) {
+                if (spins < 64) {
+                    Atomic.Pause();
+                    spins = spins + 1;
+                } else {
+                    Thread.Sleep(0);
+                    spins = 0;
+                }
+            }
+            long prev = Atomic.FetchAdd(ref this.rwState, 1L, MemoryOrder.Acquire);
+            if ((prev & ConfigurationRoot.RW_WRITER_ACTIVE) == 0L) {
+                return;
+            }
+            long _back = Atomic.FetchAdd(ref this.rwState, 0L - 1L, MemoryOrder.Relaxed);
+        }
+    }
+
+    [AlwaysInline]
+    private void ExitRead() {
+        long _prev = Atomic.FetchAdd(ref this.rwState, 0L - 1L, MemoryOrder.Release);
+    }
+
+    private void EnterWrite() {
+        int spins = 0;
+        while (true) {
+            long cur = Atomic.Load(ref this.rwState, MemoryOrder.Relaxed);
+            if ((cur & ConfigurationRoot.RW_WRITER_ACTIVE) == 0L) {
+                if (Atomic.CompareExchange(ref this.rwState, cur, cur | ConfigurationRoot.RW_WRITER_ACTIVE, MemoryOrder.Acquire, MemoryOrder.Relaxed) == cur) {
+                    break;
+                }
+            } else if (spins < 64) {
+                Atomic.Pause();
+                spins = spins + 1;
+            } else {
+                Thread.Sleep(0);
+                spins = 0;
+            }
+        }
+        spins = 0;
+        while ((Atomic.Load(ref this.rwState, MemoryOrder.Acquire) & ConfigurationRoot.RW_READER_MASK) != 0L) {
+            if (spins < 64) {
+                Atomic.Pause();
+                spins = spins + 1;
+            } else {
+                Thread.Sleep(0);
+                spins = 0;
+            }
+        }
+    }
+
+    private void ExitWrite() {
+        long _prev = Atomic.FetchAdd(ref this.rwState, 0L - ConfigurationRoot.RW_WRITER_ACTIVE, MemoryOrder.Release);
+    }
+
     public ConfigurationRoot AddProvider(ConfigurationProvider provider) {
         if (provider != null) {
             provider.Load();
-            lock (this.gate) {
+            this.EnterWrite();
+            try {
                 if (!this.disposed) {
                     this.providers.Add(provider);
                 }
+            } finally {
+                this.ExitWrite();
             }
         }
         return this;
@@ -122,7 +205,7 @@ public class ConfigurationRoot : IDisposable {
     }
 
     public static string ResolvePlaceholders(string val) {
-        if (val == null || val.IndexOf("${") < 0) { return val; }
+        if (val == null || val.Length < 3 || Buffer.IndexOf(val, 0, val.Length, 36) < 0 || val.IndexOf("${") < 0) { return val; }
         StringBuilder sb = new StringBuilder(val.Length);
         nint vp = (nint)val;
         int i = 0;
@@ -160,20 +243,25 @@ public class ConfigurationRoot : IDisposable {
 
     public string Get(string key) {
         if (key == null) { return null; }
+        string canonical = ConfigurationKeys.Canonical(key);
+        if (canonical.Length == 0) { return null; }
         string found = null;
         bool hasFound = false;
-        lock (this.gate) {
+        this.EnterRead();
+        try {
             if (this.disposed) { return null; }
             for (int i = this.providers.Count - 1; i >= 0; i = i - 1) {
                 ConfigurationProvider p = this.providers[i];
                 if (p == null) { continue; }
                 string v = null;
-                if (p.TryGet(key, out v)) {
+                if (p.TryGetCanonical(canonical, out v)) {
                     found = v;
                     hasFound = true;
                     break;
                 }
             }
+        } finally {
+            this.ExitRead();
         }
         return hasFound ? ConfigurationRoot.ResolvePlaceholders(found) : null;
     }
@@ -206,15 +294,20 @@ public class ConfigurationRoot : IDisposable {
 
     public void Set(string key, string value) {
         if (key == null) { return; }
-        lock (this.gate) {
+        string canonical = ConfigurationKeys.Canonical(key);
+        if (canonical.Length == 0) { return; }
+        this.EnterWrite();
+        try {
             if (this.disposed) { return; }
             if (this.providers.Count == 0) {
                 this.providers.Add(new ConfigurationProvider());
             }
             for (int i = 0; i < this.providers.Count; i = i + 1) {
                 ConfigurationProvider p = this.providers[i];
-                if (p != null) { p.Set(key, value); }
+                if (p != null) { p.SetCanonical(canonical, value); }
             }
+        } finally {
+            this.ExitWrite();
         }
     }
 
@@ -225,7 +318,8 @@ public class ConfigurationRoot : IDisposable {
     public List<string> GetKeys() {
         HashSet<string> seen = new HashSet<string>();
         List<string> result = new List<string>();
-        lock (this.gate) {
+        this.EnterRead();
+        try {
             if (this.disposed) { return result; }
             for (int i = 0; i < this.providers.Count; i = i + 1) {
                 ConfigurationProvider p = this.providers[i];
@@ -237,6 +331,8 @@ public class ConfigurationRoot : IDisposable {
                     if (k != null && seen.Add(k)) { result.Add(k); }
                 }
             }
+        } finally {
+            this.ExitRead();
         }
         return result;
     }
@@ -244,7 +340,8 @@ public class ConfigurationRoot : IDisposable {
     public void Reload() {
         List<ConfigurationProvider> provSnapshot = new List<ConfigurationProvider>();
         List<Action> snapshot = new List<Action>();
-        lock (this.gate) {
+        this.EnterRead();
+        try {
             if (this.disposed) { return; }
             for (int i = 0; i < this.providers.Count; i = i + 1) {
                 if (this.providers[i] != null) { provSnapshot.Add(this.providers[i]); }
@@ -252,6 +349,8 @@ public class ConfigurationRoot : IDisposable {
             for (int i = 0; i < this.reloadCallbacks.Count; i = i + 1) {
                 if (this.reloadCallbacks[i] != null) { snapshot.Add(this.reloadCallbacks[i]); }
             }
+        } finally {
+            this.ExitRead();
         }
         for (int i = 0; i < provSnapshot.Count; i = i + 1) {
             provSnapshot[i].Load();
@@ -267,18 +366,24 @@ public class ConfigurationRoot : IDisposable {
 
     public void OnReload(Action callback) {
         if (callback == null) { return; }
-        lock (this.gate) {
+        this.EnterWrite();
+        try {
             if (this.disposed) { return; }
             this.reloadCallbacks.Add(callback);
+        } finally {
+            this.ExitWrite();
         }
     }
 
     public void Dispose() {
-        lock (this.gate) {
+        this.EnterWrite();
+        try {
             if (this.disposed) { return; }
             this.disposed = true;
             if (this.providers != null) { this.providers.Clear(); }
             if (this.reloadCallbacks != null) { this.reloadCallbacks.Clear(); }
+        } finally {
+            this.ExitWrite();
         }
     }
 }
