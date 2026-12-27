@@ -41,7 +41,7 @@ public class Config {
             FieldMapping field = FieldMapping.Read(type, i);
             if (field.Ignored) { continue; }
             string key = field.Name.Length == 0 ? type.GetFieldName(i) : field.Name;
-            string value = section.Get(key);
+            string? value = section.Get(key);
             string kind = type.GetFieldType(i);
             ConfigurationSection child = section.GetSection(key);
             if (value == null && child.GetKeys().Count > 0) {
@@ -60,12 +60,15 @@ public class Config {
                 result.SetFieldObjectAt(i, Config.Bind(child, nested, depth + 1));
                 continue;
             }
+            string resolvedValue = "";
             if (value == null) {
                 if (field.Required) { throw new ArgumentException("Missing configuration key " + child.GetPath()); }
                 if (field.DefaultValue.Length == 0) { continue; }
-                value = field.DefaultValue;
+                resolvedValue = field.DefaultValue;
+            } else {
+                resolvedValue = value;
             }
-            if (!Config.SetValue(result, i, kind, value)) {
+            if (!Config.SetValue(result, i, kind, resolvedValue)) {
                 throw new ArgumentException("Expected " + kind + " at " + child.GetPath());
             }
         }
@@ -79,7 +82,7 @@ public class Config {
         string elemName = elemTi.Name;
         for (int idx = 0; idx < 65536; idx = idx + 1) {
             string k = Convert.ToString(idx);
-            string v = section.Get(k);
+            string? v = section.Get(k);
             ConfigurationSection itemSec = section.GetSection(k);
             if (v == null && itemSec.GetKeys().Count == 0) { break; }
             if (!Config.AppendListElement(list, elemTi, elemName, v, itemSec, depth)) {
@@ -89,7 +92,7 @@ public class Config {
         return list;
     }
 
-    private static bool AppendListElement(object list, TypeInfo elemTi, string elemName, string v, ConfigurationSection itemSec, int depth) {
+    private static bool AppendListElement(object list, TypeInfo elemTi, string elemName, string? v, ConfigurationSection itemSec, int depth) {
         if (elemName == "string") { return v != null && list.Invoke("Add", v); }
         if (elemName == "int") {
             int n = 0;
@@ -123,7 +126,7 @@ public class Config {
             for (int i = 0; i < relKeys.Count; i = i + 1) {
                 string k = relKeys[i];
                 if (k == null || k.Length == 0 || k.IndexOf(":") >= 0) { continue; }
-                string v = section.Get(k);
+                string? v = section.Get(k);
                 if (v != null) { d[k] = v; }
             }
             return (object)d;
@@ -133,7 +136,7 @@ public class Config {
             for (int i = 0; i < relKeys.Count; i = i + 1) {
                 string k = relKeys[i];
                 if (k == null || k.Length == 0 || k.IndexOf(":") >= 0) { continue; }
-                string v = section.Get(k);
+                string? v = section.Get(k);
                 int n = 0;
                 if (v == null || !ConfigurationRoot.TryParseInt(v, out n)) {
                     throw new ArgumentException("Expected int at " + section.GetSection(k).GetPath());

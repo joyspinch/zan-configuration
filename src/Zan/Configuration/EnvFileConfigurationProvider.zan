@@ -63,7 +63,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
         if (Directory.Exists(this.path) || File.IsReparsePoint(this.path)) {
             throw new IOException("Configuration path must not be a directory or symlink: " + this.path);
         }
-        string text = null;
+        string text = "";
         try {
             long sz = File.GetSize64(this.path);
             if (File.Exists(this.path) && sz < 0L) {
@@ -106,7 +106,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
         if (rawLine == null || rawLine.Length == 0) { return; }
         nint tp = (nint)rawLine;
         Span<byte> tb = new Span<byte>(tp, rawLine.Length);
-        this.ParseLineSliceInto(this.data, rawLine, tp, tb, 0, rawLine.Length, null, new Span<byte>((nint)0, 0));
+        this.ParseLineSliceInto(this.data, rawLine, tp, tb, 0, rawLine.Length, new byte[0], new Span<byte>((nint)0, 0));
     }
 
     private void ParseLineSliceInto(Dictionary<string, string> target, string text, nint tp, Span<byte> tb, int start, int end, byte[] scratch, Span<byte> scratchSpan) {
@@ -192,7 +192,7 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
     public static string ParseValue(string raw) {
         if (raw == null || raw.Length < 2) { return raw; }
         nint rp = (nint)raw;
-        return EnvFileConfigurationProvider.ParseValueSlice(raw, rp, new Span<byte>(rp, raw.Length), 0, raw.Length, null, new Span<byte>((nint)0, 0));
+        return EnvFileConfigurationProvider.ParseValueSlice(raw, rp, new Span<byte>(rp, raw.Length), 0, raw.Length, new byte[0], new Span<byte>((nint)0, 0));
     }
 
     private static string StripInlineCommentSlice(string raw, nint rp, Span<byte> rb, int start, int end) {
@@ -270,6 +270,6 @@ public class EnvFileConfigurationProvider : ConfigurationProvider {
     public static string Unescape(string text) {
         if (text == null) { return ""; }
         nint tp = (nint)text;
-        return EnvFileConfigurationProvider.UnescapeSlice(text, tp, new Span<byte>(tp, text.Length), 0, text.Length, null, new Span<byte>((nint)0, 0));
+        return EnvFileConfigurationProvider.UnescapeSlice(text, tp, new Span<byte>(tp, text.Length), 0, text.Length, new byte[0], new Span<byte>((nint)0, 0));
     }
 }

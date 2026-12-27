@@ -19,7 +19,7 @@ public class ConfigurationProvider {
         ConfigurationProvider p = new ConfigurationProvider();
         if (initialData != null) {
             foreach (string k in initialData) {
-                string v = null;
+                string v = "";
                 if (initialData.TryGetValue(k, out v)) {
                     p.Set(k, v);
                 }

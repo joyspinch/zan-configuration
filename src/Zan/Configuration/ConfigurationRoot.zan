@@ -241,11 +241,11 @@ public class ConfigurationRoot : IDisposable {
         return sb.ToString();
     }
 
-    public string Get(string key) {
+    public string? Get(string key) {
         if (key == null) { return null; }
         string canonical = ConfigurationKeys.Canonical(key);
         if (canonical.Length == 0) { return null; }
-        string found = null;
+        string? found = null;
         bool hasFound = false;
         this.EnterRead();
         try {
@@ -253,7 +253,7 @@ public class ConfigurationRoot : IDisposable {
             for (int i = this.providers.Count - 1; i >= 0; i = i - 1) {
                 ConfigurationProvider p = this.providers[i];
                 if (p == null) { continue; }
-                string v = null;
+                string v = "";
                 if (p.TryGetCanonical(canonical, out v)) {
                     found = v;
                     hasFound = true;
@@ -263,30 +263,30 @@ public class ConfigurationRoot : IDisposable {
         } finally {
             this.ExitRead();
         }
-        return hasFound ? ConfigurationRoot.ResolvePlaceholders(found) : null;
+        return (hasFound && found != null) ? ConfigurationRoot.ResolvePlaceholders(found) : null;
     }
 
     public string GetString(string key, string defaultValue) {
-        string v = this.Get(key);
+        string? v = this.Get(key);
         return v != null ? v : defaultValue;
     }
 
     public int GetInt(string key, int defaultValue) {
-        string v = this.Get(key);
+        string? v = this.Get(key);
         if (v == null) { return defaultValue; }
         int parsed = 0;
         return ConfigurationRoot.TryParseInt(v, out parsed) ? parsed : defaultValue;
     }
 
     public long GetLong(string key, long defaultValue) {
-        string v = this.Get(key);
+        string? v = this.Get(key);
         if (v == null) { return defaultValue; }
         long parsed = 0L;
         return ConfigurationRoot.TryParseLong(v, out parsed) ? parsed : defaultValue;
     }
 
     public bool GetBool(string key, bool defaultValue) {
-        string v = this.Get(key);
+        string? v = this.Get(key);
         if (v == null) { return defaultValue; }
         bool parsed = false;
         return ConfigurationRoot.TryParseBool(v, out parsed) ? parsed : defaultValue;
